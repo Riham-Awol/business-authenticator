@@ -1,5 +1,8 @@
 node_modules/
-package-lock.json
+dist/
+server/data.json
+*.log
+.DS_Store
 _*.js
 _*.png
-.DS_Store
+.env
