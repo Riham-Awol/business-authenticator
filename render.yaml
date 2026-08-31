@@ -1,5 +1,13 @@
-# Render Blueprint — deploy Terra as a single Node web service.
-# In Render: New + → Blueprint → connect this repo. Render reads this file.
+# Render Blueprint — Terra as a Node web service + managed Postgres.
+# In Render: New + → Blueprint → connect this repo. Render reads this file,
+# provisions the database, and wires DATABASE_URL into the web service.
+
+databases:
+  - name: terra-db
+    plan: free            # free Postgres (note: Render expires free DBs after ~30 days)
+    databaseName: terra
+    user: terra
+
 services:
   - type: web
     name: terra
@@ -14,20 +22,13 @@ services:
         value: "22.11.0"
       - key: JWT_SECRET
         generateValue: true            # Render generates a strong secret
-      - key: DATABASE_FILE
-        value: /var/data/data.db
+      - key: DATABASE_URL
+        fromDatabase:
+          name: terra-db
+          property: connectionString   # injected automatically
       - key: PAYPAL_ENV
         value: sandbox                 # switch to "live" for production
       - key: PAYPAL_CLIENT_ID
         sync: false                    # paste in the Render dashboard
       - key: PAYPAL_SECRET
         sync: false                    # paste in the Render dashboard
-
-    # ---- Durable SQLite storage (recommended) ----
-    # The free plan has an EPHEMERAL disk: the database resets on every deploy
-    # or restart. To keep data, change `plan` above to `starter` and uncomment
-    # the disk below (it mounts at the DATABASE_FILE path):
-    # disk:
-    #   name: terra-data
-    #   mountPath: /var/data
-    #   sizeGB: 1

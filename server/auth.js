@@ -14,13 +14,13 @@ export function publicUser(u) {
   return rest;
 }
 
-export function authOptional(req, _res, next) {
+export async function authOptional(req, _res, next) {
   const h = req.headers.authorization || "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : null;
   if (token) {
     try {
       const payload = jwt.verify(token, SECRET);
-      req.user = users.byId(payload.id) || null;
+      req.user = (await users.byId(payload.id)) || null;
     } catch { req.user = null; }
   }
   next();

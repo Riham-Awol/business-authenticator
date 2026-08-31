@@ -6,22 +6,25 @@ run a paid advertising / boost system.
 
 The design is inspired by the **Lumora** aesthetic — warm cream, forest &
 sage green, blush accents, and a Fraunces serif — with a **React** frontend and
-a **Node/Express** backend on a **SQLite** database, with **PayPal** checkout.
+a **Node/Express** backend on a **Postgres** database, with **PayPal** checkout.
 The admin area follows a dashboard layout.
 
 ```
 client/   React + Vite front end (the storefront + admin dashboard)
-server/   Express API + SQLite (better-sqlite3) + PayPal
-render.yaml, DEPLOY.md   one-click hosting on Render
+server/   Express API + Postgres (pg) + PayPal
+render.yaml, DEPLOY.md   one-click hosting on Render (web service + managed Postgres)
 ```
 
 ## Run it
 
-```bash
-npm run install:all      # install server + client deps
-cp .env.example server/.env   # optional: set JWT_SECRET / PayPal keys
+You need a **Postgres** database. Use a free managed one (Neon/Supabase) or a
+local install, then put its URL in `server/.env`.
 
-# Terminal 1 — API on :4000 (creates + seeds server/data.db on first run)
+```bash
+npm run install:all              # install server + client deps
+cp .env.example server/.env      # set DATABASE_URL (+ optional JWT_SECRET / PayPal keys)
+
+# Terminal 1 — API on :4000 (creates tables + seeds sample data on first run)
 npm run server
 
 # Terminal 2 — Vite dev server on :5173 (proxies /api to :4000)
@@ -83,9 +86,10 @@ Anyone can also register from **Join**.
 ## Tech
 
 - **Frontend:** React 18, Vite, React Router, plain CSS design system, PayPal JS SDK.
-- **Backend:** Node + Express, **SQLite** via `better-sqlite3` (real,
-  transactional, WAL), `bcryptjs` (password hashing), `jsonwebtoken` (auth),
-  PayPal Orders v2. The DB file is created and seeded on first run.
+- **Backend:** Node + Express, **Postgres** via `pg` (JSONB columns, connection
+  pooling, auto SSL for managed hosts), `bcryptjs` (password hashing),
+  `jsonwebtoken` (auth), PayPal Orders v2. Tables are created and seeded on
+  first run.
 
 ## Hosting
 
@@ -106,6 +110,6 @@ Any Node host works: `npm run build` then `npm start`.
 | GET | `/api/config` · `/api/health` | client config · health check |
 | GET/POST | `/api/admin/*` | overview, requests, businesses, ads, users (admin) |
 
-> Passwords are hashed (bcrypt), auth uses JWT, data lives in SQLite, and
-> payments go through PayPal. Before taking real money, deploy with live PayPal
-> credentials and a durable database volume (see `DEPLOY.md`).
+> Passwords are hashed (bcrypt), auth uses JWT, data lives in managed Postgres,
+> and payments go through PayPal. Before taking real money, deploy with live
+> PayPal credentials (see `DEPLOY.md`).

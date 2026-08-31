@@ -1,8 +1,8 @@
 # Deploying Terra
 
 Terra is a single Node service: Express serves the API **and** the built React
-client from one process. These steps deploy it to **Render** with a **SQLite**
-database and **PayPal** checkout.
+client from one process. These steps deploy it to **Render** with a managed
+**Postgres** database and **PayPal** checkout.
 
 ---
 
@@ -23,7 +23,10 @@ Test buyers live under **Sandbox → Accounts** (PayPal gives you fake buyer log
 ## 3. Deploy on Render
 
 1. In Render: **New + → Blueprint**, and connect this repository.
-2. Render reads [`render.yaml`](./render.yaml) and creates the web service:
+2. Render reads [`render.yaml`](./render.yaml) and creates **two** resources:
+   - a managed **Postgres** database (`terra-db`), and
+   - the **web service**, with `DATABASE_URL` wired in automatically.
+   The web service:
    - **Build:** installs server + client and builds the client.
    - **Start:** `npm start --prefix server` (Express serves API + client).
    - **Health check:** `/api/health`.
@@ -32,21 +35,17 @@ Test buyers live under **Sandbox → Accounts** (PayPal gives you fake buyer log
    - `PAYPAL_CLIENT_ID`
    - `PAYPAL_SECRET`
    (Leave them blank to launch with the built-in demo checkout instead.)
-4. Click **Apply**. First build takes a few minutes. Your site is the
+4. Click **Apply**. First build takes a few minutes. On boot the server creates
+   its tables and seeds sample data automatically. Your site is the
    `onrender.com` URL Render assigns.
 
-### Make the database durable (recommended)
+### About the database
 
-The **free** plan uses an ephemeral disk — the SQLite file resets on each deploy
-or restart. To keep data between deploys:
-
-1. In `render.yaml`, change `plan: free` to `plan: starter`.
-2. Uncomment the `disk:` block at the bottom (it mounts a 1 GB volume at
-   `/var/data`, matching `DATABASE_FILE`).
-3. Commit and redeploy.
-
-> Prefer a managed database instead? Point `DATABASE_FILE` at a mounted disk, or
-> migrate the `server/db.js` layer to Postgres and set `DATABASE_URL`.
+Data lives in managed Postgres, so it **persists across deploys and restarts**.
+Render's **free** Postgres is deleted after ~30 days — fine for testing. For
+anything lasting, upgrade the database `plan` in `render.yaml` (e.g. `basic`),
+or point `DATABASE_URL` at another managed Postgres (Neon, Supabase, …). SSL is
+enabled automatically for non-local hosts.
 
 ## 4. Go live with PayPal
 
@@ -67,7 +66,8 @@ When ready for real payments:
 |-----|---------|---------|
 | `PORT` | HTTP port | `4000` |
 | `JWT_SECRET` | Signs login tokens | dev fallback (set in prod!) |
-| `DATABASE_FILE` | SQLite file path | `server/data.db` |
+| `DATABASE_URL` | Postgres connection string | `postgres://postgres@127.0.0.1:5432/terra` |
+| `PGSSL` | Set to `disable` to force SSL off (local) | _(auto: on for remote hosts)_ |
 | `PAYPAL_ENV` | `sandbox` or `live` | `sandbox` |
 | `PAYPAL_CLIENT_ID` | PayPal REST client id | _(empty → demo checkout)_ |
 | `PAYPAL_SECRET` | PayPal REST secret | _(empty → demo checkout)_ |
@@ -81,5 +81,5 @@ npm run build      # installs deps + builds the client into client/dist
 npm start          # Express serves API + client on $PORT
 ```
 
-Set the env vars above in the host's dashboard. Give the SQLite file a path on
-persistent storage.
+Set the env vars above in the host's dashboard, and point `DATABASE_URL` at a
+managed Postgres (Neon and Supabase have free tiers).
