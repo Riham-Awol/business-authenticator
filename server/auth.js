@@ -1,6 +1,6 @@
 // auth.js — JWT signing + auth middleware
 import jwt from "jsonwebtoken";
-import { db } from "./store.js";
+import { users } from "./db.js";
 
 const SECRET = process.env.JWT_SECRET || "terra-dev-secret-change-me";
 
@@ -20,7 +20,7 @@ export function authOptional(req, _res, next) {
   if (token) {
     try {
       const payload = jwt.verify(token, SECRET);
-      req.user = db().users.find((u) => u.id === payload.id) || null;
+      req.user = users.byId(payload.id) || null;
     } catch { req.user = null; }
   }
   next();

@@ -5,20 +5,23 @@ business owners get authenticated by an admin; admins control everything and
 run a paid advertising / boost system.
 
 The design is inspired by the **Lumora** aesthetic — warm cream, forest &
-sage green, blush accents, and a Fraunces serif — with a **React** frontend
-and a **Node/Express** backend. The admin area follows a dashboard layout.
+sage green, blush accents, and a Fraunces serif — with a **React** frontend and
+a **Node/Express** backend on a **SQLite** database, with **PayPal** checkout.
+The admin area follows a dashboard layout.
 
 ```
 client/   React + Vite front end (the storefront + admin dashboard)
-server/   Express API + JSON-file store (auth, businesses, ads, admin)
+server/   Express API + SQLite (better-sqlite3) + PayPal
+render.yaml, DEPLOY.md   one-click hosting on Render
 ```
 
 ## Run it
 
 ```bash
 npm run install:all      # install server + client deps
+cp .env.example server/.env   # optional: set JWT_SECRET / PayPal keys
 
-# Terminal 1 — API on :4000
+# Terminal 1 — API on :4000 (creates + seeds server/data.db on first run)
 npm run server
 
 # Terminal 2 — Vite dev server on :5173 (proxies /api to :4000)
@@ -68,17 +71,27 @@ Anyone can also register from **Join**.
 - **Users**, **Overview** stats (live/verified counts, revenue, active ads),
   **Settings** (ad plans, reset demo data).
 
-**Advertising & payments**
-- Owners pick a plan (Basic / Boost / Spotlight), pay via a demo checkout, and
-  the ad enters the admin review queue before going live and boosting the
-  listing into the Featured rail.
+**Advertising & payments (PayPal)**
+- Owners pick a plan (Basic / Boost / Spotlight) and pay with **PayPal**. The
+  server creates and captures the order (PayPal Orders v2), then the ad enters
+  the admin review queue before going live and boosting the listing into the
+  Featured rail.
+- With no PayPal keys set, the app falls back to a built-in **demo checkout** so
+  it runs out of the box. Add `PAYPAL_CLIENT_ID` / `PAYPAL_SECRET` to switch on
+  real PayPal (sandbox or live via `PAYPAL_ENV`).
 
 ## Tech
 
-- **Frontend:** React 18, Vite, React Router, plain CSS design system.
-- **Backend:** Node + Express, `bcryptjs` (password hashing), `jsonwebtoken`
-  (auth), JSON‑file persistence (`server/data.json`, git‑ignored, seeded on
-  first run).
+- **Frontend:** React 18, Vite, React Router, plain CSS design system, PayPal JS SDK.
+- **Backend:** Node + Express, **SQLite** via `better-sqlite3` (real,
+  transactional, WAL), `bcryptjs` (password hashing), `jsonwebtoken` (auth),
+  PayPal Orders v2. The DB file is created and seeded on first run.
+
+## Hosting
+
+One-click deploy to **Render** via [`render.yaml`](./render.yaml) — full steps
+(including PayPal credentials and durable storage) in [`DEPLOY.md`](./DEPLOY.md).
+Any Node host works: `npm run build` then `npm start`.
 
 ## API (summary)
 
@@ -88,9 +101,11 @@ Anyone can also register from **Join**.
 | GET | `/api/businesses` | `?q=&category=&sort=` |
 | GET | `/api/businesses/:id` · `/api/ads/active` | detail · featured rail |
 | POST | `/api/businesses/request` | step‑2 authentication (auth) |
-| POST | `/api/ads` | buy an ad (auth) |
+| POST | `/api/ads/paypal/order` · `/capture` | PayPal create + capture (auth) |
+| POST | `/api/ads` | demo checkout fallback (auth) |
+| GET | `/api/config` · `/api/health` | client config · health check |
 | GET/POST | `/api/admin/*` | overview, requests, businesses, ads, users (admin) |
 
-> This is a prototype: passwords are hashed and auth uses JWT, but the store is
-> a JSON file and the checkout is simulated. Move to a real database and
-> payment provider before production.
+> Passwords are hashed (bcrypt), auth uses JWT, data lives in SQLite, and
+> payments go through PayPal. Before taking real money, deploy with live PayPal
+> credentials and a durable database volume (see `DEPLOY.md`).

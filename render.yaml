@@ -1,0 +1,33 @@
+# Render Blueprint — deploy Terra as a single Node web service.
+# In Render: New + → Blueprint → connect this repo. Render reads this file.
+services:
+  - type: web
+    name: terra
+    runtime: node
+    plan: free
+    # Build the client and install the server, then serve both from Express.
+    buildCommand: npm install --prefix server && npm install --prefix client && npm run build --prefix client
+    startCommand: npm start --prefix server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22.11.0"
+      - key: JWT_SECRET
+        generateValue: true            # Render generates a strong secret
+      - key: DATABASE_FILE
+        value: /var/data/data.db
+      - key: PAYPAL_ENV
+        value: sandbox                 # switch to "live" for production
+      - key: PAYPAL_CLIENT_ID
+        sync: false                    # paste in the Render dashboard
+      - key: PAYPAL_SECRET
+        sync: false                    # paste in the Render dashboard
+
+    # ---- Durable SQLite storage (recommended) ----
+    # The free plan has an EPHEMERAL disk: the database resets on every deploy
+    # or restart. To keep data, change `plan` above to `starter` and uncomment
+    # the disk below (it mounts at the DATABASE_FILE path):
+    # disk:
+    #   name: terra-data
+    #   mountPath: /var/data
+    #   sizeGB: 1

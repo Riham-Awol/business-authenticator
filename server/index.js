@@ -1,4 +1,5 @@
-// index.js — Terra API (Express)
+// index.js — Terra API (Express + SQLite + PayPal)
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import bcrypt from "bcryptjs";
@@ -6,59 +7,53 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
 
-import { load, save, reset, db, helpers, CATEGORIES, AD_PLANS } from "./store.js";
+import { CATEGORIES, AD_PLANS, DAY, plan } from "./constants.js";
+import { users, businesses, ads, requests, helpers, seedIfEmpty, reset } from "./db.js";
 import { sign, publicUser, authOptional, requireAuth, requireAdmin } from "./auth.js";
+import { paypalConfig, paypalEnabled, createOrder, captureOrder } from "./paypal.js";
 
-const { uid, now, DAY } = helpers;
+const { uid, now } = helpers;
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-load();
+seedIfEmpty();
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 app.use(authOptional);
 
-const findUser = (email) =>
-  db().users.find((u) => u.email.toLowerCase() === String(email || "").toLowerCase());
-const plan = (id) => AD_PLANS.find((p) => p.id === id);
-
-// ---------- meta ----------
+// ---------- meta / health / config ----------
+app.get("/api/health", (_req, res) => res.json({ ok: true, ts: now() }));
 app.get("/api/meta", (_req, res) => res.json({ categories: CATEGORIES, adPlans: AD_PLANS }));
+app.get("/api/config", (_req, res) => {
+  const pp = paypalConfig();
+  res.json({ paypal: { enabled: pp.enabled, clientId: pp.clientId, env: pp.env } });
+});
 
 // ---------- auth ----------
 app.post("/api/auth/signup", (req, res) => {
   const { name, email, password, role } = req.body || {};
   if (!name || !email || !password) return res.status(400).json({ error: "All fields are required." });
-  if (findUser(email)) return res.status(409).json({ error: "Email already registered." });
-  const user = {
+  if (users.byEmail(email)) return res.status(409).json({ error: "Email already registered." });
+  const user = users.create({
     id: uid("usr"), name: name.trim(), email: email.trim(),
     pass: bcrypt.hashSync(password, 8),
-    role: role === "business" ? "business" : "user",
-    emailVerified: true, createdAt: now(),
-  };
-  db().users.push(user);
-  save();
+    role: role === "business" ? "business" : "user", emailVerified: 1, createdAt: now(),
+  });
   res.json({ token: sign(user), user: publicUser(user), needsAuthentication: user.role === "business" });
 });
 
-// Step 1: verify email + password. Returns token and whether a business
-// account still needs to submit an authentication request.
+// Step 1: verify email + password.
 app.post("/api/auth/verify", (req, res) => {
   const { email, password } = req.body || {};
-  const user = findUser(email);
+  const user = users.byEmail(email);
   if (!user) return res.status(404).json({ error: "No account for that email." });
   if (!bcrypt.compareSync(password || "", user.pass)) return res.status(401).json({ error: "Wrong password." });
-
-  const hasApproved = db().businesses.some(
-    (b) => b.ownerEmail?.toLowerCase() === user.email.toLowerCase() && b.status === "approved"
-  );
-  const pending = db().requests.some(
-    (r) => r.ownerEmail.toLowerCase() === user.email.toLowerCase() && r.status === "pending"
-  );
+  const owned = businesses.byOwner(user.email);
+  const hasApproved = owned.some((b) => b.status === "approved");
+  const pending = !!requests.pendingByOwner(user.email);
   res.json({
-    token: sign(user),
-    user: publicUser(user),
+    token: sign(user), user: publicUser(user),
     needsAuthentication: user.role === "business" && !hasApproved,
     pendingAuthentication: pending,
   });
@@ -69,13 +64,11 @@ app.get("/api/auth/me", requireAuth, (req, res) => res.json({ user: publicUser(r
 // ---------- businesses (public) ----------
 app.get("/api/businesses", (req, res) => {
   const { q = "", category = "all", sort = "featured" } = req.query;
-  let list = db().businesses.filter((b) => b.status === "approved");
+  let list = businesses.approved();
   if (category !== "all") list = list.filter((b) => b.type === category);
   if (String(q).trim()) {
     const needle = String(q).toLowerCase();
-    list = list.filter((b) =>
-      [b.name, b.tagline, b.description, b.address, b.type].filter(Boolean).join(" ").toLowerCase().includes(needle)
-    );
+    list = list.filter((b) => [b.name, b.tagline, b.description, b.address, b.type].filter(Boolean).join(" ").toLowerCase().includes(needle));
   }
   const boost = (b) => (b.boostUntil > now() ? b.boostTier : 0);
   const sorters = {
@@ -85,125 +78,138 @@ app.get("/api/businesses", (req, res) => {
     newest: (a, b) => b.createdAt - a.createdAt,
     az: (a, b) => a.name.localeCompare(b.name),
   };
-  list = [...list].sort(sorters[sort] || sorters.featured);
-  res.json({ businesses: list });
+  res.json({ businesses: [...list].sort(sorters[sort] || sorters.featured) });
 });
 
 app.get("/api/businesses/:id", (req, res) => {
-  const b = db().businesses.find((x) => x.id === req.params.id && x.status === "approved");
-  if (!b) return res.status(404).json({ error: "Not found." });
+  const b = businesses.byId(req.params.id);
+  if (!b || b.status !== "approved") return res.status(404).json({ error: "Not found." });
   res.json({ business: b });
 });
 
-// active ads joined with their business (for the featured rail)
 app.get("/api/ads/active", (_req, res) => {
-  const ads = db().ads
-    .filter((a) => a.status === "active" && a.expiresAt > now())
-    .map((a) => ({ ...a, business: db().businesses.find((b) => b.id === a.businessId) }))
+  const list = ads.active()
+    .map((a) => ({ ...a, business: businesses.byId(a.businessId) }))
     .filter((a) => a.business && a.business.status === "approved");
-  res.json({ ads });
+  res.json({ ads: list });
 });
 
 // ---------- owner actions ----------
-// Step 2: a business account submits an authentication request.
 app.post("/api/businesses/request", requireAuth, (req, res) => {
   const u = req.user;
   const body = req.body || {};
   if (!body.name || !String(body.name).trim()) return res.status(400).json({ error: "Business name is required." });
-  if (db().requests.some((r) => r.ownerEmail.toLowerCase() === u.email.toLowerCase() && r.status === "pending"))
-    return res.status(409).json({ error: "You already have a pending request." });
-
-  if (u.role !== "business") { u.role = "business"; }
+  if (requests.pendingByOwner(u.email)) return res.status(409).json({ error: "You already have a pending request." });
+  if (u.role !== "business") users.setRole(u.id, "business");
   const request = {
     id: uid("req"), userId: u.id, ownerEmail: u.email, status: "pending", createdAt: now(),
     business: {
       id: uid("biz"), ownerEmail: u.email, status: "pending", verified: false,
       boostUntil: 0, boostTier: 0, rating: 0, reviews: 0, createdAt: now(),
-      name: String(body.name).trim(),
-      type: body.type || "services",
-      tagline: (body.tagline || "").trim(),
-      description: (body.description || "").trim(),
-      address: (body.address || "").trim(),
-      phone: (body.phone || "").trim(),
-      website: (body.website || "").trim(),
-      price: body.price || "$$",
+      name: String(body.name).trim(), type: body.type || "services",
+      tagline: (body.tagline || "").trim(), description: (body.description || "").trim(),
+      address: (body.address || "").trim(), phone: (body.phone || "").trim(),
+      website: (body.website || "").trim(), price: body.price || "$$",
       socials: { instagram: (body.instagram || "").trim() },
       accounts: { payment: (body.payment || "").trim() },
     },
   };
-  db().requests.push(request);
-  save();
+  requests.create(request);
   res.json({ request });
 });
 
 app.get("/api/businesses/mine/list", requireAuth, (req, res) => {
-  const email = req.user.email.toLowerCase();
   res.json({
-    businesses: db().businesses.filter((b) => b.ownerEmail?.toLowerCase() === email),
-    pending: db().requests.filter((r) => r.ownerEmail.toLowerCase() === email && r.status === "pending"),
+    businesses: businesses.byOwner(req.user.email),
+    pending: requests.pending().filter((r) => r.ownerEmail.toLowerCase() === req.user.email.toLowerCase()),
   });
 });
 
-// Pay for an advertisement (demo checkout — no real charge).
+// ---------- ads / payments ----------
+function ownsBusiness(user, businessId) {
+  const biz = businesses.byId(businessId);
+  return biz && biz.ownerEmail && biz.ownerEmail.toLowerCase() === user.email.toLowerCase() ? biz : null;
+}
+
+// PayPal: create an order for a plan (returns { id } for the JS SDK).
+app.post("/api/ads/paypal/order", requireAuth, async (req, res) => {
+  if (!paypalEnabled()) return res.status(400).json({ error: "PayPal is not configured." });
+  const { businessId, planId } = req.body || {};
+  const biz = ownsBusiness(req.user, businessId);
+  if (!biz) return res.status(403).json({ error: "That is not your business." });
+  const p = plan(planId);
+  if (!p) return res.status(400).json({ error: "Unknown plan." });
+  try {
+    const order = await createOrder({ amount: p.price, description: `Terra ${p.label} ad — ${biz.name}`, reference: businessId });
+    res.json({ id: order.id });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+// PayPal: capture an approved order, then create the ad (pending admin review).
+app.post("/api/ads/paypal/capture", requireAuth, async (req, res) => {
+  if (!paypalEnabled()) return res.status(400).json({ error: "PayPal is not configured." });
+  const { orderId, businessId, planId } = req.body || {};
+  const biz = ownsBusiness(req.user, businessId);
+  if (!biz) return res.status(403).json({ error: "That is not your business." });
+  const p = plan(planId);
+  if (!p) return res.status(400).json({ error: "Unknown plan." });
+  try {
+    const capture = await captureOrder(orderId);
+    if (capture.status !== "COMPLETED") return res.status(402).json({ error: "Payment not completed." });
+    const ad = ads.create({ id: uid("ad"), businessId, plan: p.id, status: "pending", amount: p.price, provider: "paypal", orderId, createdAt: now(), expiresAt: now() + p.days * DAY });
+    res.json({ ad });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+// Demo checkout fallback (used only when PayPal is not configured).
 app.post("/api/ads", requireAuth, (req, res) => {
+  if (paypalEnabled()) return res.status(400).json({ error: "Use PayPal checkout." });
   const { businessId, planId, card } = req.body || {};
-  const biz = db().businesses.find((b) => b.id === businessId);
-  if (!biz || biz.ownerEmail?.toLowerCase() !== req.user.email.toLowerCase())
-    return res.status(403).json({ error: "That is not your business." });
+  const biz = ownsBusiness(req.user, businessId);
+  if (!biz) return res.status(403).json({ error: "That is not your business." });
   const p = plan(planId);
   if (!p) return res.status(400).json({ error: "Unknown plan." });
   if (!card || String(card).replace(/\s/g, "").length < 12) return res.status(400).json({ error: "Enter a card number." });
-  const ad = {
-    id: uid("ad"), businessId, plan: p.id, status: "pending", amount: p.price,
-    createdAt: now(), expiresAt: now() + p.days * DAY,
-  };
-  db().ads.push(ad);
-  save();
+  const ad = ads.create({ id: uid("ad"), businessId, plan: p.id, status: "pending", amount: p.price, provider: "demo", orderId: null, createdAt: now(), expiresAt: now() + p.days * DAY });
   res.json({ ad });
 });
 
 // ---------- admin ----------
 app.get("/api/admin/overview", requireAuth, requireAdmin, (_req, res) => {
-  const d = db();
+  const allBiz = businesses.all();
+  const allAds = ads.all();
   res.json({
-    businesses: d.businesses.filter((b) => b.status === "approved").length,
-    verified: d.businesses.filter((b) => b.verified).length,
-    pending: d.requests.filter((r) => r.status === "pending").length,
-    activeAds: d.ads.filter((a) => a.status === "active" && a.expiresAt > now()).length,
-    revenue: d.ads.filter((a) => a.status !== "rejected").reduce((s, a) => s + (a.amount || 0), 0),
-    users: d.users.length,
-    pendingAds: d.ads.filter((a) => a.status === "pending").length,
+    businesses: allBiz.filter((b) => b.status === "approved").length,
+    verified: allBiz.filter((b) => b.verified).length,
+    pending: requests.pending().length,
+    activeAds: allAds.filter((a) => a.status === "active" && a.expiresAt > now()).length,
+    revenue: allAds.filter((a) => a.status !== "rejected" && a.provider !== "seed").reduce((s, a) => s + (a.amount || 0), 0),
+    users: users.all().length,
+    pendingAds: allAds.filter((a) => a.status === "pending").length,
   });
 });
 
-app.get("/api/admin/requests", requireAuth, requireAdmin, (_req, res) => res.json({ requests: db().requests }));
+app.get("/api/admin/requests", requireAuth, requireAdmin, (_req, res) => res.json({ requests: requests.all() }));
 
 app.post("/api/admin/requests/:id/:action", requireAuth, requireAdmin, (req, res) => {
-  const r = db().requests.find((x) => x.id === req.params.id);
+  const r = requests.byId(req.params.id);
   if (!r) return res.status(404).json({ error: "Not found." });
   if (req.params.action === "approve") {
-    r.status = "approved";
-    db().businesses.push({ ...r.business, status: "approved", verified: true });
+    requests.setStatus(r.id, "approved");
+    businesses.create({ ...r.business, status: "approved", verified: true });
   } else {
-    r.status = "rejected";
+    requests.setStatus(r.id, "rejected");
   }
-  save();
   res.json({ ok: true });
 });
 
 app.get("/api/admin/businesses", requireAuth, requireAdmin, (_req, res) =>
-  res.json({ businesses: [...db().businesses].sort((a, b) => b.createdAt - a.createdAt) }));
+  res.json({ businesses: businesses.all().sort((a, b) => b.createdAt - a.createdAt) }));
 
 app.post("/api/admin/businesses/:id/:action", requireAuth, requireAdmin, (req, res) => {
-  const d = db();
-  const b = d.businesses.find((x) => x.id === req.params.id);
   const act = req.params.action;
-  if (act === "delete") {
-    d.businesses = d.businesses.filter((x) => x.id !== req.params.id);
-    d.ads = d.ads.filter((a) => a.businessId !== req.params.id);
-    save();
-    return res.json({ ok: true });
-  }
+  if (act === "delete") { businesses.remove(req.params.id); return res.json({ ok: true }); }
+  const b = businesses.byId(req.params.id);
   if (!b) return res.status(404).json({ error: "Not found." });
   if (act === "verify") { b.verified = !b.verified; if (b.verified) b.status = "approved"; }
   if (act === "boost") {
@@ -211,36 +217,31 @@ app.post("/api/admin/businesses/:id/:action", requireAuth, requireAdmin, (req, r
     b.boostUntil = on ? 0 : now() + 14 * DAY;
     b.boostTier = on ? 0 : 2;
   }
-  save();
-  res.json({ ok: true, business: b });
+  res.json({ ok: true, business: businesses.save(b) });
 });
 
 app.get("/api/admin/ads", requireAuth, requireAdmin, (_req, res) => {
-  const ads = [...db().ads].sort((a, b) => b.createdAt - a.createdAt)
-    .map((a) => ({ ...a, business: db().businesses.find((x) => x.id === a.businessId) }));
-  res.json({ ads });
+  const list = ads.all().sort((a, b) => b.createdAt - a.createdAt)
+    .map((a) => ({ ...a, business: businesses.byId(a.businessId) }));
+  res.json({ ads: list });
 });
 
 app.post("/api/admin/ads/:id/:action", requireAuth, requireAdmin, (req, res) => {
-  const a = db().ads.find((x) => x.id === req.params.id);
+  const a = ads.byId(req.params.id);
   if (!a) return res.status(404).json({ error: "Not found." });
   if (req.params.action === "approve") {
-    a.status = "active";
     const p = plan(a.plan) || { days: 14, boost: 2 };
-    a.expiresAt = now() + p.days * DAY;
-    const b = db().businesses.find((x) => x.id === a.businessId);
-    if (b) { b.boostUntil = a.expiresAt; b.boostTier = p.boost; }
+    const expiresAt = now() + p.days * DAY;
+    ads.setStatus(a.id, "active", expiresAt);
+    const b = businesses.byId(a.businessId);
+    if (b) { b.boostUntil = expiresAt; b.boostTier = p.boost; businesses.save(b); }
   } else {
-    a.status = "rejected";
-    a.expiresAt = now();
+    ads.setStatus(a.id, "rejected", now());
   }
-  save();
   res.json({ ok: true });
 });
 
-app.get("/api/admin/users", requireAuth, requireAdmin, (_req, res) =>
-  res.json({ users: db().users.map(publicUser) }));
-
+app.get("/api/admin/users", requireAuth, requireAdmin, (_req, res) => res.json({ users: users.all().map(publicUser) }));
 app.post("/api/admin/reset", requireAuth, requireAdmin, (_req, res) => { reset(); res.json({ ok: true }); });
 
 // ---------- serve built client in production ----------
@@ -251,4 +252,4 @@ if (existsSync(clientDist)) {
 }
 
 const PORT = process.env.PORT || 4000;
-app.listen(PORT, () => console.log(`Terra API on http://localhost:${PORT}`));
+app.listen(PORT, () => console.log(`Terra API on http://localhost:${PORT} · PayPal ${paypalEnabled() ? paypalConfig().env : "disabled (demo checkout)"}`));
