@@ -14,7 +14,8 @@ services:
     runtime: node
     plan: free
     # Build the client and install the server, then serve both from Express.
-    buildCommand: npm install --prefix server && npm install --prefix client && npm run build --prefix client
+    # --include=dev keeps Vite/build tools even if the host prunes devDependencies.
+    buildCommand: npm install --prefix server && npm install --prefix client --include=dev && npm run build --prefix client
     startCommand: npm start --prefix server
     healthCheckPath: /api/health
     envVars:
