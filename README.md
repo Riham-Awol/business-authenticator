@@ -122,3 +122,11 @@ Any Node host works: `npm run build` then `npm start`.
 > Passwords are hashed (bcrypt), auth uses JWT, data lives in managed Postgres,
 > and payments go through PayPal. Before taking real money, deploy with live
 > PayPal credentials (see `DEPLOY.md`).
+
+---
+
+## 👩‍💻 Author
+
+**Riham Awol**: Full-Stack Developer
+
+[![GitHub](https://img.shields.io/badge/GitHub-Riham--Awol-181717?style=flat-square&logo=github)](https://github.com/Riham-Awol) [![Portfolio](https://img.shields.io/badge/Portfolio-Visit-E11D48?style=flat-square&logo=googlechrome&logoColor=white)](https://portfolio-psi-five-pybfliaesh.vercel.app)
