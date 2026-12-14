@@ -1,5 +1,14 @@
+<div align="center">
+
 # Terra — Verified Business Directory
 
+**Hand-verified directory of real local businesses: admins authenticate owners so users can tell legit businesses from fake ones.**
+
+![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white) ![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white) ![Express](https://img.shields.io/badge/Express-000000?style=flat-square&logo=express&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white) ![Render](https://img.shields.io/badge/Render-46E3B7?style=flat-square&logo=render&logoColor=white)
+
+</div>
+
+---
 A hand‑verified directory of real local businesses. Users browse and search;
 business owners get authenticated by an admin; admins control everything and
 run a paid advertising / boost system.
